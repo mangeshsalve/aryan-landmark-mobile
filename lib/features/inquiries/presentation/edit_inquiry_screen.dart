@@ -1,0 +1,231 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../shared/widgets/app_button.dart';
+import '../../../shared/widgets/app_text_field.dart';
+import '../../../shared/widgets/error_view.dart';
+import '../../../shared/widgets/loading_view.dart';
+import '../../attachments/presentation/widgets/recordings_player_section.dart';
+import '../../properties/data/models/property.dart';
+import '../application/inquiry_detail_controller.dart';
+import '../application/inquiry_detail_state.dart';
+import '../application/inquiry_update_controller.dart';
+import '../application/inquiry_update_state.dart';
+import '../data/models/inquiry.dart';
+import '../data/models/update_inquiry_request.dart';
+import 'widgets/customer_picker_sheet.dart';
+import 'widgets/property_picker_sheet.dart';
+
+/// Edits core inquiry fields via `PATCH /inquiries/{id}`.
+/// `assignedToUserId` is deliberately not editable here — reassignment
+/// goes through the dedicated `POST /inquiries/{id}/assign` flow on the
+/// detail screen, which also records assignment history (CLAUDE.md
+/// Phase 6 section 17).
+class EditInquiryScreen extends ConsumerStatefulWidget {
+  const EditInquiryScreen({super.key, required this.inquiryId});
+
+  final String inquiryId;
+
+  @override
+  ConsumerState<EditInquiryScreen> createState() => _EditInquiryScreenState();
+}
+
+class _EditInquiryScreenState extends ConsumerState<EditInquiryScreen> {
+  final _formKey = GlobalKey<FormState>();
+  final _externalReference = TextEditingController();
+  final _remarks = TextEditingController();
+  String? _customerId;
+  String? _customerDisplay;
+  Property? _property;
+  InquiryType? _type;
+  InquiryPriority? _priority;
+  InquiryStatus? _status;
+  bool _prefilled = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final current = ref.read(inquiryDetailControllerProvider).inquiry;
+    if (current?.id != widget.inquiryId) {
+      Future.microtask(() => ref.read(inquiryDetailControllerProvider.notifier).load(widget.inquiryId));
+    } else {
+      _prefill(current!);
+    }
+  }
+
+  @override
+  void dispose() {
+    _externalReference.dispose();
+    _remarks.dispose();
+    super.dispose();
+  }
+
+  void _prefill(Inquiry inquiry) {
+    _customerId = inquiry.customerId;
+    _customerDisplay = inquiry.customer?.name ?? inquiry.customerId;
+    _property = inquiry.property;
+    _type = inquiry.type;
+    _externalReference.text = inquiry.externalReference ?? '';
+    _remarks.text = inquiry.remarks ?? '';
+    _priority = inquiry.priority;
+    _status = inquiry.status;
+    _prefilled = true;
+  }
+
+  Future<void> _pickCustomer() async {
+    final selected = await showCustomerPickerSheet(context);
+    if (selected != null) {
+      setState(() {
+        _customerId = selected.id;
+        _customerDisplay = selected.name;
+      });
+    }
+  }
+
+  Future<void> _pickProperty() async {
+    final selected = await showPropertyPickerSheet(context);
+    if (selected != null) setState(() => _property = selected);
+  }
+
+  Future<void> _submit() async {
+    final updateState = ref.read(inquiryUpdateControllerProvider);
+    if (updateState.status == InquiryUpdateStatus.submitting) return;
+    if (!_formKey.currentState!.validate()) return;
+
+    final request = UpdateInquiryRequest(
+      customerId: _customerId,
+      propertyId: _property?.id,
+      type: _type,
+      priority: _priority,
+      status: _status,
+      externalReference: _externalReference.text.trim().isEmpty ? null : _externalReference.text.trim(),
+      remarks: _remarks.text.trim().isEmpty ? null : _remarks.text.trim(),
+    );
+
+    final success = await ref.read(inquiryUpdateControllerProvider.notifier).submit(widget.inquiryId, request);
+    if (!mounted) return;
+    if (success) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Inquiry updated')));
+      Navigator.of(context).pop();
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final detailState = ref.watch(inquiryDetailControllerProvider);
+    final updateState = ref.watch(inquiryUpdateControllerProvider);
+    final isSubmitting = updateState.status == InquiryUpdateStatus.submitting;
+
+    if (!_prefilled && detailState.inquiry != null && detailState.inquiry!.id == widget.inquiryId) {
+      _prefill(detailState.inquiry!);
+    }
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('Edit Inquiry')),
+      body: SafeArea(child: _buildBody(context, detailState, isSubmitting)),
+    );
+  }
+
+  Widget _buildBody(BuildContext context, InquiryDetailState detailState, bool isSubmitting) {
+    if (!_prefilled) {
+      if (detailState.status == InquiryDetailStatus.notFound) {
+        return const ErrorView(message: 'This inquiry no longer exists or could not be found.');
+      }
+      if (detailState.status == InquiryDetailStatus.error) {
+        return ErrorView(
+          message: detailState.errorMessage ?? 'Something went wrong.',
+          onRetry: () => ref.read(inquiryDetailControllerProvider.notifier).load(widget.inquiryId),
+        );
+      }
+      return const LoadingView();
+    }
+
+    final updateState = ref.watch(inquiryUpdateControllerProvider);
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(24),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 480),
+        child: Form(
+          key: _formKey,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Complete the remaining inquiry details captured by whoever created this inquiry.',
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
+              ),
+              const SizedBox(height: 16),
+              RecordingsPlayerSection(recordings: detailState.inquiry?.recordings ?? const []),
+              InkWell(
+                onTap: isSubmitting ? null : _pickCustomer,
+                borderRadius: BorderRadius.circular(8),
+                child: InputDecorator(
+                  decoration: const InputDecoration(labelText: 'Customer', border: OutlineInputBorder()),
+                  child: Text(_customerDisplay ?? 'Tap to select'),
+                ),
+              ),
+              const SizedBox(height: 16),
+              InkWell(
+                onTap: isSubmitting ? null : _pickProperty,
+                borderRadius: BorderRadius.circular(8),
+                child: InputDecorator(
+                  decoration: const InputDecoration(labelText: 'Property', border: OutlineInputBorder()),
+                  child: Text(_property?.propertyCode ?? 'Tap to select'),
+                ),
+              ),
+              const SizedBox(height: 16),
+              DropdownButtonFormField<InquiryType?>(
+                initialValue: _type,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Type', border: OutlineInputBorder()),
+                items: [
+                  const DropdownMenuItem(value: null, child: Text('Not set')),
+                  for (final t in InquiryType.values) DropdownMenuItem(value: t, child: Text(t.label)),
+                ],
+                onChanged: isSubmitting ? null : (value) => setState(() => _type = value),
+              ),
+              const SizedBox(height: 16),
+              DropdownButtonFormField<InquiryPriority?>(
+                initialValue: _priority,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Priority', border: OutlineInputBorder()),
+                items: [
+                  const DropdownMenuItem(value: null, child: Text('Not set')),
+                  for (final p in InquiryPriority.values) DropdownMenuItem(value: p, child: Text(p.label)),
+                ],
+                onChanged: isSubmitting ? null : (value) => setState(() => _priority = value),
+              ),
+              const SizedBox(height: 16),
+              DropdownButtonFormField<InquiryStatus?>(
+                initialValue: _status,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Status', border: OutlineInputBorder()),
+                items: [
+                  const DropdownMenuItem(value: null, child: Text('Not set')),
+                  for (final s in InquiryStatus.values) DropdownMenuItem(value: s, child: Text(s.label)),
+                ],
+                onChanged: isSubmitting ? null : (value) => setState(() => _status = value),
+              ),
+              const SizedBox(height: 16),
+              AppTextField(
+                label: 'External Reference',
+                controller: _externalReference,
+                enabled: !isSubmitting,
+                textInputAction: TextInputAction.next,
+              ),
+              const SizedBox(height: 16),
+              AppTextField(label: 'Remarks', controller: _remarks, enabled: !isSubmitting, textInputAction: TextInputAction.done),
+              if (updateState.status == InquiryUpdateStatus.error && updateState.errorMessage != null) ...[
+                const SizedBox(height: 16),
+                Text(updateState.errorMessage!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
+              ],
+              const SizedBox(height: 24),
+              AppButton(label: 'Save Changes', isLoading: isSubmitting, onPressed: _submit),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

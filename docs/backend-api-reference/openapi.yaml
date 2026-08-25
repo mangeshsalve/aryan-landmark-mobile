@@ -169,15 +169,74 @@ paths:
         - $ref: '#/components/parameters/PageSize'
         - name: search
           in: query
+          description: Matches against name, mobile, or email
           schema:
             type: string
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [ACTIVE, INACTIVE, BLOCKED]
       responses:
         '200':
           description: Customers
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/UserListResponse'
+                $ref: '#/components/schemas/CustomerListResponse'
+
+    post:
+      tags: [Customers]
+      summary: Create customer
+      description: |
+        Creates a customer master record (users.user_type = CUSTOMER).
+        Available to ADMIN and EMPLOYEE application users. createdBy is
+        derived from the authenticated JWT, never accepted from the
+        request body.
+      security:
+        - applicationBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateCustomerRequest'
+      responses:
+        '201':
+          description: Customer created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /customers/{id}:
+    get:
+      tags: [Customers]
+      summary: Get customer details
+      security:
+        - applicationBearer: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Customer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomerResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '404':
+          $ref: '#/components/responses/NotFound'
 
   /properties:
     get:
@@ -275,9 +334,17 @@ paths:
       description: |
         Unified file upload endpoint.
 
-        Use `attachmentType=PHOTO` for property photos,
-        `attachmentType=DOCUMENT` for 7/12 and other property documents,
-        `attachmentType=RECORDING` for inquiry call recordings.
+        Use `attachmentType=PHOTO` for property or inquiry photos,
+        `attachmentType=DOCUMENT` for 7/12 and other property/inquiry
+        documents, `attachmentType=RECORDING` for inquiry call recordings.
+
+        Relationship rules:
+        - RECORDING: inquiryId required, propertyId must be absent.
+        - PHOTO / DOCUMENT: exactly one of propertyId or inquiryId is
+          required (never both). propertyId is the original property-photo
+          flow; inquiryId supports the lightweight ADMIN-call-capture flow
+          (Phase 13B) where photos/documents are gathered before a
+          property record exists.
 
         The backend validates resource ownership/authorization and returns
         a short-lived upload URL and generated R2 object key.
@@ -309,7 +376,8 @@ paths:
         The client calls this endpoint after uploading the binary to R2.
 
         The backend verifies the expected object and creates one row in the
-        `attachments` table.
+        `attachments` table. Same propertyId/inquiryId relationship rules
+        as POST /attachments/upload-url.
       security:
         - applicationBearer: []
       requestBody:
@@ -426,9 +494,19 @@ paths:
       description: |
         Creator is derived from the authenticated JWT.
 
+        customerId/propertyId are optional (Phase 13B): an ADMIN taking a
+        call can create a lightweight inquiry (customerId=null,
+        propertyId=null, type=null, status=NEW) before either master
+        record has been identified — see the inquiry-centric attachment
+        capture flow below.
+
         ADMIN:
         At least one RECORDING attachment associated with this inquiry is
-        required before creation is considered complete.
+        required before submission (POST /inquiries/{inquiryId}/submit) is
+        allowed. Since a RECORDING requires inquiryId, the inquiry must
+        already exist — record it via POST /attachments/upload-url +
+        POST /attachments against the created inquiryId, then assign an
+        EMPLOYEE.
 
         EMPLOYEE:
         Recording is optional.
@@ -574,6 +652,40 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AssignmentListResponse'
+
+  /inquiries/{inquiryId}/matches:
+    get:
+      tags: [Inquiries]
+      summary: Find matching buyer inquiries for a seller inquiry
+      description: |
+        Phase 11 buyer/property matching foundation. The path inquiry
+        must have type=SELLER and an associated property; matches are
+        BUYER inquiries scored against that property:
+
+          location (50%): candidate.preferredCity equals property.city
+          (case-insensitive)
+          pincode (30%): candidate.preferredPincode equals
+          property.pincode (exact match)
+          budget (20%): property.price <= candidate.maxBudget
+
+        Only candidates scoring 70 or higher are returned, sorted by
+        matchingScore descending. Seller → buyer matching only; the
+        reverse (buyer → seller) direction is not implemented.
+      security:
+        - applicationBearer: []
+      parameters:
+        - $ref: '#/components/parameters/InquiryId'
+      responses:
+        '200':
+          description: Matching buyer inquiries
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InquiryMatchListResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '404':
+          $ref: '#/components/responses/NotFound'
 
   /inquiries/{inquiryId}/public:
     patch:
@@ -762,6 +874,17 @@ components:
         - HIGH
         - URGENT
 
+    InquiryType:
+      type: string
+      description: |
+        BUYER = a customer looking to purchase; SELLER = a customer
+        looking to sell the associated property. Introduced in Phase 11
+        to replace the prior free-text `type` field, for buyer/property
+        matching (GET /inquiries/{inquiryId}/matches).
+      enum:
+        - BUYER
+        - SELLER
+
     LoginRequest:
       type: object
       required: [username, password]
@@ -850,7 +973,7 @@ components:
 
     CreateCustomerRequest:
       type: object
-      required: [name, mobile]
+      required: [name]
       properties:
         name:
           type: string
@@ -869,6 +992,75 @@ components:
           type: string
         pincode:
           type: string
+
+    Customer:
+      type: object
+      description: |
+        Matches the actual response of CustomersService/customer.mapper.ts
+        exactly (a distinct shape from User — passwordHash, userId, and
+        role never apply to a CUSTOMER and are not part of this schema).
+      required: [id, userType, name, status, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        userType:
+          type: string
+          enum: [CUSTOMER]
+        name:
+          type: string
+        email:
+          type: string
+          nullable: true
+        mobile:
+          type: string
+          nullable: true
+        alternateMobile:
+          type: string
+          nullable: true
+        address:
+          type: string
+          nullable: true
+        city:
+          type: string
+          nullable: true
+        state:
+          type: string
+          nullable: true
+        pincode:
+          type: string
+          nullable: true
+        status:
+          type: string
+          enum: [ACTIVE, INACTIVE, BLOCKED]
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    CustomerResponse:
+      type: object
+      required: [success, data]
+      properties:
+        success:
+          type: boolean
+        data:
+          $ref: '#/components/schemas/Customer'
+
+    CustomerListResponse:
+      type: object
+      required: [success, data, pagination]
+      properties:
+        success:
+          type: boolean
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Customer'
+        pagination:
+          $ref: '#/components/schemas/Pagination'
 
     User:
       type: object
@@ -898,6 +1090,22 @@ components:
         status:
           type: string
           enum: [ACTIVE, INACTIVE, BLOCKED]
+
+    UserSummary:
+      type: object
+      required: [id, name]
+      description: |
+        Minimal, embeddable display identity for a user (Phase 14A) — id
+        and name only. Deliberately does not carry email/mobile/role/
+        status/userId; unlike User above, it's for label-only embedding
+        (e.g. Inquiry.handledBy/assignedTo), never for anything requiring
+        the full user record.
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
 
     UserResponse:
       type: object
@@ -1093,10 +1301,17 @@ components:
           type: string
           format: uuid
           nullable: true
+          description: |
+            Required for PHOTO/DOCUMENT unless inquiryId is set instead
+            (mutually exclusive). Must be absent for RECORDING.
         inquiryId:
           type: string
           format: uuid
           nullable: true
+          description: |
+            Required for RECORDING. For PHOTO/DOCUMENT, may be used
+            instead of propertyId during lightweight inquiry capture
+            (Phase 13B) — mutually exclusive with propertyId.
         documentType:
           $ref: '#/components/schemas/DocumentType'
         fileName:
@@ -1125,10 +1340,17 @@ components:
           type: string
           format: uuid
           nullable: true
+          description: |
+            Required for PHOTO/DOCUMENT unless inquiryId is set instead
+            (mutually exclusive). Must be absent for RECORDING.
         inquiryId:
           type: string
           format: uuid
           nullable: true
+          description: |
+            Required for RECORDING. For PHOTO/DOCUMENT, may be used
+            instead of propertyId during lightweight inquiry capture
+            (Phase 13B) — mutually exclusive with propertyId.
         documentType:
           $ref: '#/components/schemas/DocumentType'
         fileName:
@@ -1238,16 +1460,25 @@ components:
 
     CreateInquiryRequest:
       type: object
-      required: [customerId, propertyId]
+      description: |
+        customerId and propertyId are both optional (Phase 13B) — an
+        ADMIN taking a call can create a lightweight inquiry
+        (customerId=null, propertyId=null, type=null, status=NEW) before
+        either master record has been identified, then attach a
+        recording/photos/documents against the returned inquiryId and
+        assign an EMPLOYEE. The EMPLOYEE later identifies/creates the
+        customer and property via PATCH /inquiries/{inquiryId}.
       properties:
         customerId:
           type: string
           format: uuid
+          nullable: true
         propertyId:
           type: string
           format: uuid
+          nullable: true
         type:
-          type: string
+          $ref: '#/components/schemas/InquiryType'
         priority:
           $ref: '#/components/schemas/InquiryPriority'
         externalReference:
@@ -1262,6 +1493,16 @@ components:
           nullable: true
         remarks:
           type: string
+        preferredCity:
+          type: string
+          description: BUYER matching preference — the city the buyer wants to purchase in.
+        preferredPincode:
+          type: string
+          description: BUYER matching preference — the exact pincode the buyer wants to purchase in.
+        maxBudget:
+          type: number
+          minimum: 0
+          description: BUYER matching preference — maximum price the buyer is willing to pay.
 
     UpdateInquiryRequest:
       type: object
@@ -1273,7 +1514,7 @@ components:
           type: string
           format: uuid
         type:
-          type: string
+          $ref: '#/components/schemas/InquiryType'
         priority:
           $ref: '#/components/schemas/InquiryPriority'
         status:
@@ -1288,6 +1529,16 @@ components:
           format: uuid
         remarks:
           type: string
+        preferredCity:
+          type: string
+          description: BUYER matching preference — the city the buyer wants to purchase in.
+        preferredPincode:
+          type: string
+          description: BUYER matching preference — the exact pincode the buyer wants to purchase in.
+        maxBudget:
+          type: number
+          minimum: 0
+          description: BUYER matching preference — maximum price the buyer is willing to pay.
 
     AssignInquiryRequest:
       type: object
@@ -1318,12 +1569,17 @@ components:
         customerId:
           type: string
           format: uuid
+          nullable: true
+          description: |
+            NULL for a lightweight inquiry (Phase 13B) until an EMPLOYEE
+            sets it via PATCH /inquiries/{inquiryId}.
         propertyId:
           type: string
           format: uuid
           nullable: true
         type:
-          type: string
+          allOf:
+            - $ref: '#/components/schemas/InquiryType'
           nullable: true
         priority:
           $ref: '#/components/schemas/InquiryPriority'
@@ -1336,15 +1592,43 @@ components:
           type: string
           format: uuid
           nullable: true
+        handledBy:
+          allOf:
+            - $ref: '#/components/schemas/UserSummary'
+          nullable: true
+          description: |
+            Minimal display identity for handledByUserId (Phase 14A) — null
+            when unassigned. handledByUserId remains the field to use for
+            API operations/authorization; this is read-model only.
         assignedToUserId:
           type: string
           format: uuid
           nullable: true
+        assignedTo:
+          allOf:
+            - $ref: '#/components/schemas/UserSummary'
+          nullable: true
+          description: |
+            Minimal display identity for assignedToUserId (Phase 14A) —
+            null when unassigned. assignedToUserId remains the field to use
+            for API operations/authorization; this is read-model only.
         remarks:
           type: string
           nullable: true
         isPublic:
           type: boolean
+        preferredCity:
+          type: string
+          nullable: true
+          description: BUYER matching preference — the city the buyer wants to purchase in.
+        preferredPincode:
+          type: string
+          nullable: true
+          description: BUYER matching preference — the exact pincode the buyer wants to purchase in.
+        maxBudget:
+          type: number
+          nullable: true
+          description: BUYER matching preference — maximum price the buyer is willing to pay.
         submittedAt:
           type: string
           format: date-time
@@ -1430,6 +1714,52 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/Assignment'
+
+    InquiryMatch:
+      type: object
+      description: |
+        A BUYER inquiry that scored at least 70 against the SELLER
+        inquiry's associated property (Phase 11). Weights: location 50%,
+        pincode 30%, budget 20%.
+      required: [inquiryId, customerId, customerName, matchingScore]
+      properties:
+        inquiryId:
+          type: string
+          format: uuid
+        customerId:
+          type: string
+          format: uuid
+        customerName:
+          type: string
+        customerMobile:
+          type: string
+          nullable: true
+        preferredCity:
+          type: string
+          nullable: true
+        preferredPincode:
+          type: string
+          nullable: true
+        maxBudget:
+          type: number
+          nullable: true
+        matchingScore:
+          type: integer
+          minimum: 70
+          maximum: 100
+          description: locationScore (0 or 50) + pincodeScore (0 or 30) + budgetScore (0 or 20)
+
+    InquiryMatchListResponse:
+      type: object
+      required: [success, data]
+      properties:
+        success:
+          type: boolean
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/InquiryMatch'
+          description: Sorted by matchingScore descending. Only scores >= 70 are included.
 
     PublicPhoto:
       type: object
