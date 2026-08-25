@@ -1,4 +1,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Required for every backend/R2 network call the app makes. Only
+         the debug/profile manifests carry this by default (Flutter's
+         template scopes it there for the dev tunnel) — without it here,
+         a release build would have no network access at all. -->
+    <uses-permission android:name="android.permission.INTERNET"/>
     <application
         android:label="aryan_landmark_flutter"
         android:name="${applicationName}"
