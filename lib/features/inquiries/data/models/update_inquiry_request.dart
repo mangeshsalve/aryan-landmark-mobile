@@ -19,6 +19,10 @@ class UpdateInquiryRequest {
     this.status,
     this.externalReference,
     this.remarks,
+    this.city,
+    this.state,
+    this.pincode,
+    this.locality,
   });
 
   final String? customerId;
@@ -29,6 +33,16 @@ class UpdateInquiryRequest {
   final String? externalReference;
   final String? remarks;
 
+  /// Unified location fields (replacing the old BUYER-only
+  /// preferredCity/preferredPincode) — only meaningful to send for a
+  /// BUYER inquiry. For a SELLER inquiry, the backend ignores these
+  /// whenever propertyId changes in the same request (re-synced from the
+  /// newly-linked property instead) — see CLAUDE.md's location-sync notes.
+  final String? city;
+  final String? state;
+  final String? pincode;
+  final String? locality;
+
   Map<String, dynamic> toJson() {
     return {
       if (customerId != null) 'customerId': customerId,
@@ -38,6 +52,10 @@ class UpdateInquiryRequest {
       if (status != null) 'status': status!.toApi(),
       if (externalReference != null && externalReference!.isNotEmpty) 'externalReference': externalReference,
       if (remarks != null && remarks!.isNotEmpty) 'remarks': remarks,
+      if (city != null && city!.isNotEmpty) 'city': city,
+      if (state != null && state!.isNotEmpty) 'state': state,
+      if (pincode != null && pincode!.isNotEmpty) 'pincode': pincode,
+      if (locality != null && locality!.isNotEmpty) 'locality': locality,
     };
   }
 }

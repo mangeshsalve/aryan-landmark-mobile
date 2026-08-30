@@ -67,8 +67,9 @@ enum InquiryPriority {
 
 /// Matches openapi.yaml `components.schemas.InquiryType` exactly.
 /// Introduced in Phase 11/12, replacing the prior free-text `type` field —
-/// this is the actual typed representation used to gate the "Find
-/// Matching Buyers" action to SELLER inquiries (CLAUDE.md Phase 12 Part 4).
+/// this is the actual typed representation used to gate the Find Matches
+/// action, and to pick its direction (BUYER ⇄ SELLER matching is
+/// bidirectional as of Phase 19A/19B).
 enum InquiryType {
   buyer,
   seller;
@@ -131,6 +132,11 @@ class InquiryCustomerSummary {
 /// Matches openapi.yaml `components.schemas.Inquiry` exactly, plus the
 /// detail-only `customer`/`property`/`attachments` that
 /// `InquiryDetailResponse` composes in (absent on plain list items).
+///
+/// `customerName` (Phase 20B) is present on both list and detail
+/// responses — unlike `customer` (the full embedded summary, detail-only)
+/// — always present in the payload but nullable for a lightweight inquiry
+/// with no linked customer.
 class Inquiry {
   const Inquiry({
     required this.id,
@@ -139,6 +145,7 @@ class Inquiry {
     required this.priority,
     required this.status,
     required this.isPublic,
+    this.customerName,
     this.propertyId,
     this.type,
     this.externalReference,
@@ -150,8 +157,10 @@ class Inquiry {
     this.submittedAt,
     this.createdAt,
     this.updatedAt,
-    this.preferredCity,
-    this.preferredPincode,
+    this.city,
+    this.state,
+    this.pincode,
+    this.locality,
     this.maxBudget,
     this.customer,
     this.property,
@@ -164,6 +173,11 @@ class Inquiry {
   /// Nullable since Phase 13B — a lightweight ADMIN-captured inquiry has
   /// no customer yet, set later by an EMPLOYEE via `PATCH /inquiries/{id}`.
   final String? customerId;
+
+  /// Display-only name for [customerId] (Phase 20B) — null for the same
+  /// lightweight-inquiry reason `customerId` is null. Present on list
+  /// items too, unlike the full `customer` summary below.
+  final String? customerName;
   final String? propertyId;
   final InquiryType? type;
   final InquiryPriority? priority;
@@ -179,11 +193,21 @@ class Inquiry {
   final String? remarks;
   final bool isPublic;
 
-  /// BUYER matching preferences (CLAUDE.md Phase 11/12) — only
-  /// meaningful when [type] is [InquiryType.buyer], but modeled
-  /// unconditionally since the schema exposes them on every `Inquiry`.
-  final String? preferredCity;
-  final String? preferredPincode;
+  /// Unified location fields (replacing the old BUYER-only
+  /// preferredCity/preferredPincode) — used by both BUYER and SELLER now.
+  /// For a SELLER inquiry, these are kept in sync with the linked
+  /// property's own city/state/pincode/locality by the backend; never
+  /// independently editable client-side while a property is linked.
+  final String? city;
+  final String? state;
+  final String? pincode;
+
+  /// Locality/area text — the fuzzy-matching signal alongside [city].
+  /// For a SELLER inquiry, synced from the property's locality only
+  /// (never its full address).
+  final String? locality;
+
+  /// BUYER matching preference — still BUYER-only, unchanged.
   final double? maxBudget;
 
   final DateTime? submittedAt;
@@ -209,6 +233,7 @@ class Inquiry {
       id: json['id'] as String,
       inquiryNumber: json['inquiryNumber'] as String,
       customerId: json['customerId'] as String?,
+      customerName: json['customerName'] as String?,
       propertyId: json['propertyId'] as String?,
       type: InquiryType.fromApi(json['type'] as String?),
       priority: InquiryPriority.fromApi(json['priority'] as String?),
@@ -224,8 +249,10 @@ class Inquiry {
           : null,
       remarks: json['remarks'] as String?,
       isPublic: json['isPublic'] as bool? ?? false,
-      preferredCity: json['preferredCity'] as String?,
-      preferredPincode: json['preferredPincode'] as String?,
+      city: json['city'] as String?,
+      state: json['state'] as String?,
+      pincode: json['pincode'] as String?,
+      locality: json['locality'] as String?,
       maxBudget: (json['maxBudget'] as num?)?.toDouble(),
       submittedAt: json['submittedAt'] != null ? DateTime.tryParse(json['submittedAt'] as String) : null,
       createdAt: json['createdAt'] != null ? DateTime.tryParse(json['createdAt'] as String) : null,

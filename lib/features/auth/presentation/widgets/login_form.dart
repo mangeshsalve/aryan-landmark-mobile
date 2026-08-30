@@ -16,13 +16,17 @@ class LoginForm extends ConsumerStatefulWidget {
 
 class _LoginFormState extends ConsumerState<LoginForm> {
   final _formKey = GlobalKey<FormState>();
-  final _usernameController = TextEditingController();
+  final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
   bool _obscurePassword = true;
 
+  /// Toggles between `/auth/login` (ADMIN/EMPLOYEE) and `/master-auth/login`
+  /// (MASTER) — same form, different backend endpoint (CLAUDE.md Phase 15B).
+  bool _masterMode = false;
+
   @override
   void dispose() {
-    _usernameController.dispose();
+    _emailController.dispose();
     _passwordController.dispose();
     super.dispose();
   }
@@ -32,8 +36,9 @@ class _LoginFormState extends ConsumerState<LoginForm> {
     if (isSubmitting) return;
     if (!_formKey.currentState!.validate()) return;
     ref.read(authControllerProvider.notifier).login(
-          username: _usernameController.text.trim(),
+          email: _emailController.text.trim(),
           password: _passwordController.text,
+          asMaster: _masterMode,
         );
   }
 
@@ -60,12 +65,12 @@ class _LoginFormState extends ConsumerState<LoginForm> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           AppTextField(
-            label: 'Username',
-            controller: _usernameController,
+            label: 'Email',
+            controller: _emailController,
             enabled: !isSubmitting,
             textInputAction: TextInputAction.next,
-            autofillHints: const [AutofillHints.username],
-            validator: (value) => Validators.required(value, fieldName: 'Username'),
+            autofillHints: const [AutofillHints.email],
+            validator: (value) => Validators.required(value, fieldName: 'Email'),
           ),
           const SizedBox(height: 16),
           AppTextField(
@@ -91,7 +96,14 @@ class _LoginFormState extends ConsumerState<LoginForm> {
             ),
           ],
           const SizedBox(height: 24),
-          AppButton(label: 'Sign In', isLoading: isSubmitting, onPressed: _submit),
+          AppButton(label: _masterMode ? 'Master Sign In' : 'Sign In', isLoading: isSubmitting, onPressed: _submit),
+          const SizedBox(height: 8),
+          Center(
+            child: TextButton(
+              onPressed: isSubmitting ? null : () => setState(() => _masterMode = !_masterMode),
+              child: Text(_masterMode ? 'Back to regular sign in' : 'Master Admin sign in'),
+            ),
+          ),
         ],
       ),
     );

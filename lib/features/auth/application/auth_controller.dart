@@ -39,19 +39,33 @@ class AuthController extends Notifier<AuthState> {
     state = const AuthState(status: AuthStatus.unauthenticated);
   }
 
-  Future<void> login({required String username, required String password}) async {
+  /// [asMaster] routes to `/master-auth/login` instead of `/auth/login`
+  /// (CLAUDE.md Phase 15B) — same form, different backend endpoint and
+  /// response shape. Defaults to false so every existing ADMIN/EMPLOYEE
+  /// call site is unaffected.
+  Future<void> login({required String email, required String password, bool asMaster = false}) async {
     state = const AuthState(status: AuthStatus.authenticating);
     try {
       final repository = ref.read(authRepositoryProvider);
-      final result = await repository.login(username: username, password: password);
+      final String accessToken;
+      final AppUser user;
+      if (asMaster) {
+        final result = await repository.loginMaster(email: email, password: password);
+        accessToken = result.accessToken;
+        user = AppUser.master();
+      } else {
+        final result = await repository.login(email: email, password: password);
+        accessToken = result.accessToken;
+        user = result.user;
+      }
 
       final secureStorage = ref.read(secureStorageServiceProvider);
       await secureStorage.saveSession(
-        accessToken: result.accessToken,
-        userJson: jsonEncode(result.user.toJson()),
+        accessToken: accessToken,
+        userJson: jsonEncode(user.toJson()),
       );
 
-      state = AuthState(status: AuthStatus.authenticated, user: result.user);
+      state = AuthState(status: AuthStatus.authenticated, user: user);
     } on AppException catch (e) {
       state = AuthState(status: AuthStatus.unauthenticated, errorMessage: e.message);
     } catch (_) {

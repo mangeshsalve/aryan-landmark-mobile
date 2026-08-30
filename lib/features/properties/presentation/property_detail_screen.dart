@@ -11,6 +11,9 @@ import '../../attachments/data/models/attachment.dart';
 import '../../attachments/presentation/pick_document_type.dart';
 import '../../attachments/presentation/widgets/attachment_list_tile.dart';
 import '../../attachments/presentation/widgets/attachment_upload_status.dart';
+import '../../auth/application/auth_controller.dart';
+import '../application/property_delete_controller.dart';
+import '../application/property_delete_state.dart';
 import '../application/property_detail_controller.dart';
 import '../application/property_detail_state.dart';
 import '../data/models/property.dart';
@@ -68,10 +71,41 @@ class _PropertyDetailScreenState extends ConsumerState<PropertyDetailScreen> {
     ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Document uploaded')));
   }
 
+  Future<void> _delete(Property property) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Delete Property?'),
+        content: Text(
+          'Delete "${property.propertyCode}"? Any inquiries linked to this property will no longer show it. '
+          'This cannot be undone.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.of(context).pop(true), child: const Text('Delete')),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    final success = await ref.read(propertyDeleteControllerProvider.notifier).delete(property.id);
+    if (!mounted) return;
+    if (success) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Property deleted')));
+      context.go(RoutePaths.properties);
+    } else {
+      final message = ref.read(propertyDeleteControllerProvider).errorMessage ?? 'Could not delete this property.';
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(propertyDetailControllerProvider);
     final displayProperty = state.property ?? widget.initialProperty;
+    final isAdmin = ref.watch(authControllerProvider).user?.isAdmin ?? false;
+    final deleteState = ref.watch(propertyDeleteControllerProvider);
+    final isDeleting = deleteState.status == PropertyDeleteStatus.deleting;
 
     return Scaffold(
       appBar: AppBar(
@@ -83,6 +117,17 @@ class _PropertyDetailScreenState extends ConsumerState<PropertyDetailScreen> {
               tooltip: 'Edit',
               onPressed: () => context.push('${RoutePaths.propertyDetail(widget.propertyId)}/edit'),
             ),
+          if (displayProperty != null && isAdmin)
+            isDeleting
+                ? const Padding(
+                    padding: EdgeInsets.all(16),
+                    child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.5)),
+                  )
+                : IconButton(
+                    icon: Icon(Icons.delete_outline, color: Theme.of(context).colorScheme.error),
+                    tooltip: 'Delete',
+                    onPressed: () => _delete(displayProperty),
+                  ),
         ],
       ),
       body: SafeArea(child: _buildBody(context, state, displayProperty)),
@@ -176,9 +221,11 @@ class _PropertyDetailScreenState extends ConsumerState<PropertyDetailScreen> {
             ),
             LabeledValue(
               label: 'Price',
-              value: displayProperty.price != null
-                  ? '${displayProperty.price} ${displayProperty.priceUnit ?? ''}'.trim()
-                  : '—',
+              // India-only application — price is always INR, so no unit
+              // suffix is shown (client requirement). `priceUnit` may
+              // still arrive on older records; it's parsed but no longer
+              // displayed here.
+              value: displayProperty.price != null ? '₹${displayProperty.price}' : '—',
             ),
             LabeledValue(label: 'Gat No. Details', value: displayProperty.gatNoDetails ?? '—'),
             LabeledValue(label: 'Address', value: displayProperty.address ?? '—'),

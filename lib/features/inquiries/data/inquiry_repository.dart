@@ -57,9 +57,12 @@ class InquiryRepository {
     return (data as List).map((e) => Assignment.fromJson(e as Map<String, dynamic>)).toList();
   }
 
-  /// `GET /inquiries/{inquiryId}/matches` — the backend computes and
-  /// sorts the score (location 50% + pincode 30% + budget 20%, >= 70
-  /// only); Flutter never recalculates it (CLAUDE.md Phase 12 Part 2).
+  /// `GET /inquiries/{inquiryId}/matches` — bidirectional (Phase 19A): a
+  /// SELLER source inquiry returns matching BUYER inquiries and vice
+  /// versa, decided server-side from the source inquiry's own `type`.
+  /// The backend computes and sorts the score (location 50% + pincode
+  /// 30% + budget 20%, >= 70 only); Flutter never recalculates it
+  /// (CLAUDE.md Phase 12 Part 2, Phase 19B).
   Future<List<InquiryMatch>> getMatches(String id) async {
     final data = await _apiClient.get('/inquiries/$id/matches');
     return (data as List).map((e) => InquiryMatch.fromJson(e as Map<String, dynamic>)).toList();
@@ -94,6 +97,13 @@ class InquiryRepository {
   /// re-fetches the inquiry via [getById] for the authoritative state.
   Future<void> setPublic(String id, bool isPublic) async {
     await _apiClient.patch('/inquiries/$id/public', data: {'isPublic': isPublic});
+  }
+
+  /// `DELETE /inquiries/{inquiryId}` — ADMIN only (Phase 18A). Cascades
+  /// server-side to attachments, assignment history, and follow-ups;
+  /// Flutter does not duplicate any of that.
+  Future<void> delete(String id) async {
+    await _apiClient.delete('/inquiries/$id');
   }
 }
 

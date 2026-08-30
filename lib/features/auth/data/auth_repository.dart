@@ -12,13 +12,24 @@ class AuthRepository {
   final ApiClient _apiClient;
 
   /// POST /auth/login — ADMIN or EMPLOYEE only (openapi.yaml `/auth/login`).
-  /// `username` is the backend's `users.user_id`.
-  Future<LoginResult> login({required String username, required String password}) async {
+  /// `email` is the backend's `users.email`.
+  Future<LoginResult> login({required String email, required String password}) async {
     final data = await _apiClient.post(
       '/auth/login',
-      data: {'username': username, 'password': password},
+      data: {'email': email, 'password': password},
     );
     return LoginResult.fromJson(data as Map<String, dynamic>);
+  }
+
+  /// POST /master-auth/login — MASTER only (openapi.yaml
+  /// `/master-auth/login`). Same request shape as [login]; the response
+  /// carries no `user` object (CLAUDE.md Phase 15B).
+  Future<MasterLoginResult> loginMaster({required String email, required String password}) async {
+    final data = await _apiClient.post(
+      '/master-auth/login',
+      data: {'email': email, 'password': password},
+    );
+    return MasterLoginResult.fromJson(data as Map<String, dynamic>);
   }
 }
 

@@ -16,3 +16,16 @@ class LoginResult {
     );
   }
 }
+
+/// Mirrors `MasterLoginResponse.data` from openapi.yaml. Unlike
+/// [LoginResult], no `user` is returned — a MASTER session's local identity
+/// is synthesized via [AppUser.master] instead (CLAUDE.md Phase 15B).
+class MasterLoginResult {
+  const MasterLoginResult({required this.accessToken});
+
+  final String accessToken;
+
+  factory MasterLoginResult.fromJson(Map<String, dynamic> json) {
+    return MasterLoginResult(accessToken: json['accessToken'] as String);
+  }
+}

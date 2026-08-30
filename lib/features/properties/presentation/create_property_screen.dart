@@ -21,6 +21,7 @@ class _CreatePropertyScreenState extends ConsumerState<CreatePropertyScreen> {
   final _formKey = GlobalKey<FormState>();
   final _controllers = PropertyFormControllers();
   PropertyCategory? _category;
+  String? _areaUnit;
 
   @override
   void dispose() {
@@ -37,7 +38,7 @@ class _CreatePropertyScreenState extends ConsumerState<CreatePropertyScreen> {
       return;
     }
 
-    final request = _controllers.toCreateRequest(_category!);
+    final request = _controllers.toCreateRequest(_category!, areaUnit: _areaUnit);
     final success = await ref.read(propertyCreateControllerProvider.notifier).submit(request);
     if (!mounted || !success) return;
 
@@ -70,6 +71,8 @@ class _CreatePropertyScreenState extends ConsumerState<CreatePropertyScreen> {
                     controllers: _controllers,
                     category: _category,
                     onCategoryChanged: (value) => setState(() => _category = value),
+                    areaUnit: _areaUnit,
+                    onAreaUnitChanged: (value) => setState(() => _areaUnit = value),
                     enabled: !isSubmitting,
                   ),
                   if (state.status == PropertyCreateStatus.error && state.errorMessage != null) ...[

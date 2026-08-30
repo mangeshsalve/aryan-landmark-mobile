@@ -15,7 +15,18 @@ import 'inquiry.dart';
 /// instead, which also records assignment history (Phase 6 section 15,
 /// Phase 13B Part 5).
 class CreateInquiryRequest {
-  const CreateInquiryRequest({this.customerId, this.propertyId, this.type, this.priority, this.externalReference, this.remarks});
+  const CreateInquiryRequest({
+    this.customerId,
+    this.propertyId,
+    this.type,
+    this.priority,
+    this.externalReference,
+    this.remarks,
+    this.city,
+    this.state,
+    this.pincode,
+    this.locality,
+  });
 
   final String? customerId;
   final String? propertyId;
@@ -23,6 +34,16 @@ class CreateInquiryRequest {
   final InquiryPriority? priority;
   final String? externalReference;
   final String? remarks;
+
+  /// Unified location fields (replacing the old BUYER-only
+  /// preferredCity/preferredPincode) — only meaningful to send for a
+  /// BUYER inquiry. For a SELLER inquiry with propertyId set, the
+  /// backend derives these from the linked property and ignores
+  /// whatever's sent here — see CLAUDE.md's location-sync notes.
+  final String? city;
+  final String? state;
+  final String? pincode;
+  final String? locality;
 
   Map<String, dynamic> toJson() {
     return {
@@ -32,6 +53,10 @@ class CreateInquiryRequest {
       if (priority != null) 'priority': priority!.toApi(),
       if (externalReference != null && externalReference!.isNotEmpty) 'externalReference': externalReference,
       if (remarks != null && remarks!.isNotEmpty) 'remarks': remarks,
+      if (city != null && city!.isNotEmpty) 'city': city,
+      if (state != null && state!.isNotEmpty) 'state': state,
+      if (pincode != null && pincode!.isNotEmpty) 'pincode': pincode,
+      if (locality != null && locality!.isNotEmpty) 'locality': locality,
     };
   }
 }

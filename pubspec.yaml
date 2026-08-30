@@ -59,6 +59,15 @@ dependencies:
   # this requirement needs embedded controls, not "open externally".
   audioplayers: ^6.1.0
 
+  # PDF generation for Inquiry Export (Phase 17A) — builds the report
+  # document in-memory from data already loaded by the app.
+  pdf: ^3.12.0
+
+  # Shares/saves/opens the generated PDF via the platform's native share
+  # sheet (Phase 17A) — the standard companion package to `pdf` for this
+  # exact task; no separate path_provider/share_plus needed.
+  printing: ^5.14.3
+
 dev_dependencies:
   flutter_test:
     sdk: flutter

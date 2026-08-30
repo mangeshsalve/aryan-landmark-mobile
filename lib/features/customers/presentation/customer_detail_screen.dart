@@ -1,9 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
+import '../../../core/routing/route_paths.dart';
 import '../../../shared/widgets/error_view.dart';
 import '../../../shared/widgets/loading_view.dart';
 import '../../../shared/widgets/labeled_value.dart';
+import '../../auth/application/auth_controller.dart';
+import '../application/customer_delete_controller.dart';
+import '../application/customer_delete_state.dart';
 import '../application/customer_detail_controller.dart';
 import '../application/customer_detail_state.dart';
 import '../data/models/customer.dart';
@@ -30,13 +35,56 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
     Future.microtask(() => ref.read(customerDetailControllerProvider.notifier).load(widget.customerId));
   }
 
+  Future<void> _delete(Customer customer) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Delete Customer?'),
+        content: Text('Delete "${customer.name}"? This cannot be undone.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.of(context).pop(true), child: const Text('Delete')),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    final success = await ref.read(customerDeleteControllerProvider.notifier).delete(customer.id);
+    if (!mounted) return;
+    if (success) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Customer deleted')));
+      context.go(RoutePaths.customers);
+    } else {
+      final message = ref.read(customerDeleteControllerProvider).errorMessage ?? 'Could not delete this customer.';
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(customerDetailControllerProvider);
     final displayCustomer = state.customer ?? widget.initialCustomer;
+    final isAdmin = ref.watch(authControllerProvider).user?.isAdmin ?? false;
+    final deleteState = ref.watch(customerDeleteControllerProvider);
+    final isDeleting = deleteState.status == CustomerDeleteStatus.deleting;
 
     return Scaffold(
-      appBar: AppBar(title: Text(displayCustomer?.name ?? 'Customer')),
+      appBar: AppBar(
+        title: Text(displayCustomer?.name ?? 'Customer'),
+        actions: [
+          if (displayCustomer != null && isAdmin)
+            isDeleting
+                ? const Padding(
+                    padding: EdgeInsets.all(16),
+                    child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.5)),
+                  )
+                : IconButton(
+                    icon: Icon(Icons.delete_outline, color: Theme.of(context).colorScheme.error),
+                    tooltip: 'Delete',
+                    onPressed: () => _delete(displayCustomer),
+                  ),
+        ],
+      ),
       body: SafeArea(child: _buildBody(context, state, displayCustomer)),
     );
   }

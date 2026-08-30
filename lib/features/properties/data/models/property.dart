@@ -1,5 +1,13 @@
 import '../../../attachments/data/models/attachment.dart';
 
+/// `areaUnit` is `type: string` in openapi.yaml — the backend defines no
+/// enum, so this list is a Flutter-only UX choice (client-confirmed:
+/// common Indian real-estate units), not a contract constraint. A
+/// property's `areaUnit` may still legitimately hold a value outside this
+/// list (older data) — see `PropertyFormFields`, which displays such a
+/// legacy value safely instead of discarding or crashing on it.
+const List<String> kPropertyAreaUnits = ['Sq Ft', 'Sq Yd', 'Sq M', 'Acre', 'Guntha', 'Hectare'];
+
 /// Matches openapi.yaml `components.schemas.PropertyCategory` exactly.
 enum PropertyCategory {
   residential,

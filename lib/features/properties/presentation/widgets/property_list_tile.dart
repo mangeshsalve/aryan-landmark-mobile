@@ -20,9 +20,21 @@ class PropertyListTile extends StatelessWidget {
       leading: CircleAvatar(child: Icon(_categoryIcon(property.category))),
       title: Text(property.propertyCode),
       subtitle: Text(subtitleParts.join(' • ')),
-      trailing: property.status != null
-          ? Chip(label: Text(property.status!.label), visualDensity: VisualDensity.compact)
-          : null,
+      trailing: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          if (property.price != null)
+            Text(
+              '₹${property.price}',
+              style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.bold),
+            ),
+          if (property.status != null) ...[
+            if (property.price != null) const SizedBox(height: 4),
+            Chip(label: Text(property.status!.label), visualDensity: VisualDensity.compact),
+          ],
+        ],
+      ),
       onTap: onTap,
     );
   }

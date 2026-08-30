@@ -116,7 +116,9 @@ class _ApplicationUserPickerSheetState extends ConsumerState<_ApplicationUserPic
         final user = results[index];
         return ListTile(
           title: Text(user.name),
-          subtitle: user.role != null ? Text(user.role!) : null,
+          trailing: user.role != null
+              ? Chip(label: Text(user.role!.label), visualDensity: VisualDensity.compact)
+              : null,
           onTap: () => Navigator.of(context).pop(user),
         );
       },

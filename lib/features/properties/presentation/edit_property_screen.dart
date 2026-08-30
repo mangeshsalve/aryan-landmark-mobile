@@ -33,6 +33,7 @@ class _EditPropertyScreenState extends ConsumerState<EditPropertyScreen> {
   final _formKey = GlobalKey<FormState>();
   final _controllers = PropertyFormControllers();
   PropertyCategory? _category;
+  String? _areaUnit;
   PropertyStatus? _status;
   bool _isPublic = false;
   bool _prefilled = false;
@@ -57,6 +58,7 @@ class _EditPropertyScreenState extends ConsumerState<EditPropertyScreen> {
   void _prefill(Property property) {
     _controllers.fillFrom(property);
     _category = property.category;
+    _areaUnit = property.areaUnit;
     _status = property.status;
     _isPublic = property.isPublic;
     _prefilled = true;
@@ -73,7 +75,7 @@ class _EditPropertyScreenState extends ConsumerState<EditPropertyScreen> {
 
     final isAdmin = ref.read(authControllerProvider).user?.role == AppUserRole.admin;
     final request = UpdatePropertyRequest(
-      base: _controllers.toCreateRequest(_category!),
+      base: _controllers.toCreateRequest(_category!, areaUnit: _areaUnit),
       status: _status,
       isPublic: isAdmin ? _isPublic : null,
     );
@@ -132,6 +134,8 @@ class _EditPropertyScreenState extends ConsumerState<EditPropertyScreen> {
                 controllers: _controllers,
                 category: _category,
                 onCategoryChanged: (value) => setState(() => _category = value),
+                areaUnit: _areaUnit,
+                onAreaUnitChanged: (value) => setState(() => _areaUnit = value),
                 enabled: !isSubmitting,
               ),
               const SizedBox(height: 16),

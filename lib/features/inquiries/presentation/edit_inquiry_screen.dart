@@ -6,9 +6,11 @@ import '../../../shared/widgets/app_text_field.dart';
 import '../../../shared/widgets/error_view.dart';
 import '../../../shared/widgets/loading_view.dart';
 import '../../attachments/presentation/widgets/recordings_player_section.dart';
+import '../../auth/application/auth_controller.dart';
 import '../../properties/data/models/property.dart';
 import '../application/inquiry_detail_controller.dart';
 import '../application/inquiry_detail_state.dart';
+import '../application/inquiry_permissions.dart';
 import '../application/inquiry_update_controller.dart';
 import '../application/inquiry_update_state.dart';
 import '../data/models/inquiry.dart';
@@ -34,6 +36,10 @@ class _EditInquiryScreenState extends ConsumerState<EditInquiryScreen> {
   final _formKey = GlobalKey<FormState>();
   final _externalReference = TextEditingController();
   final _remarks = TextEditingController();
+  final _city = TextEditingController();
+  final _state = TextEditingController();
+  final _pincode = TextEditingController();
+  final _locality = TextEditingController();
   String? _customerId;
   String? _customerDisplay;
   Property? _property;
@@ -57,6 +63,10 @@ class _EditInquiryScreenState extends ConsumerState<EditInquiryScreen> {
   void dispose() {
     _externalReference.dispose();
     _remarks.dispose();
+    _city.dispose();
+    _state.dispose();
+    _pincode.dispose();
+    _locality.dispose();
     super.dispose();
   }
 
@@ -67,6 +77,10 @@ class _EditInquiryScreenState extends ConsumerState<EditInquiryScreen> {
     _type = inquiry.type;
     _externalReference.text = inquiry.externalReference ?? '';
     _remarks.text = inquiry.remarks ?? '';
+    _city.text = inquiry.city ?? '';
+    _state.text = inquiry.state ?? '';
+    _pincode.text = inquiry.pincode ?? '';
+    _locality.text = inquiry.locality ?? '';
     _priority = inquiry.priority;
     _status = inquiry.status;
     _prefilled = true;
@@ -92,6 +106,7 @@ class _EditInquiryScreenState extends ConsumerState<EditInquiryScreen> {
     if (updateState.status == InquiryUpdateStatus.submitting) return;
     if (!_formKey.currentState!.validate()) return;
 
+    final isBuyer = _type == InquiryType.buyer;
     final request = UpdateInquiryRequest(
       customerId: _customerId,
       propertyId: _property?.id,
@@ -100,6 +115,13 @@ class _EditInquiryScreenState extends ConsumerState<EditInquiryScreen> {
       status: _status,
       externalReference: _externalReference.text.trim().isEmpty ? null : _externalReference.text.trim(),
       remarks: _remarks.text.trim().isEmpty ? null : _remarks.text.trim(),
+      // Only meaningful to send for a BUYER — for a SELLER with a linked
+      // property the backend ignores these anyway (re-synced from the
+      // property instead), so there's nothing to gain from sending them.
+      city: isBuyer && _city.text.trim().isNotEmpty ? _city.text.trim() : null,
+      state: isBuyer && _state.text.trim().isNotEmpty ? _state.text.trim() : null,
+      pincode: isBuyer && _pincode.text.trim().isNotEmpty ? _pincode.text.trim() : null,
+      locality: isBuyer && _locality.text.trim().isNotEmpty ? _locality.text.trim() : null,
     );
 
     final success = await ref.read(inquiryUpdateControllerProvider.notifier).submit(widget.inquiryId, request);
@@ -138,6 +160,19 @@ class _EditInquiryScreenState extends ConsumerState<EditInquiryScreen> {
         );
       }
       return const LoadingView();
+    }
+
+    // Safety net alongside the Inquiry Detail screen hiding the Edit
+    // button: entering this route another way (e.g. a stale back-stack
+    // entry after reassignment) must not let an unauthorized EMPLOYEE
+    // reach the form. The backend still enforces this on submit
+    // regardless (CLAUDE.md Phase 18B Part 3/4).
+    final currentUser = ref.watch(authControllerProvider).user;
+    final inquiry = detailState.inquiry;
+    if (inquiry != null && !canEditInquiry(inquiry, currentUser)) {
+      return const ErrorView(
+        message: 'You no longer have permission to edit this inquiry. It may have been reassigned to someone else.',
+      );
     }
 
     final updateState = ref.watch(inquiryUpdateControllerProvider);
@@ -185,6 +220,25 @@ class _EditInquiryScreenState extends ConsumerState<EditInquiryScreen> {
                 ],
                 onChanged: isSubmitting ? null : (value) => setState(() => _type = value),
               ),
+              // BUYER-only location preference — a SELLER's location is
+              // always derived from the linked property (see
+              // CreateInquiryRequest/UpdateInquiryRequest doc comments).
+              if (_type == InquiryType.buyer) ...[
+                const SizedBox(height: 16),
+                AppTextField(label: 'City', controller: _city, enabled: !isSubmitting, textInputAction: TextInputAction.next),
+                const SizedBox(height: 16),
+                AppTextField(label: 'State', controller: _state, enabled: !isSubmitting, textInputAction: TextInputAction.next),
+                const SizedBox(height: 16),
+                AppTextField(
+                  label: 'Pincode',
+                  controller: _pincode,
+                  enabled: !isSubmitting,
+                  keyboardType: TextInputType.number,
+                  textInputAction: TextInputAction.next,
+                ),
+                const SizedBox(height: 16),
+                AppTextField(label: 'Locality / Area', controller: _locality, enabled: !isSubmitting, textInputAction: TextInputAction.next),
+              ],
               const SizedBox(height: 16),
               DropdownButtonFormField<InquiryPriority?>(
                 initialValue: _priority,

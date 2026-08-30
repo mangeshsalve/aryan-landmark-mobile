@@ -61,7 +61,7 @@ class PublicPropertyCard extends StatelessWidget {
                       Text('${property.area} ${property.areaUnit ?? ''}'.trim(), style: theme.textTheme.bodyMedium),
                     if (property.price != null)
                       Text(
-                        '${property.price} ${property.priceUnit ?? ''}'.trim(),
+                        '₹${property.price}',
                         style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.bold),
                       ),
                   ],

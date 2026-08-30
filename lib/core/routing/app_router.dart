@@ -11,12 +11,21 @@ import '../../features/customers/presentation/create_customer_screen.dart';
 import '../../features/customers/presentation/customer_detail_screen.dart';
 import '../../features/customers/presentation/customers_screen.dart';
 import '../../features/dashboard/presentation/dashboard_screen.dart';
+import '../../features/follow_ups/data/models/follow_up.dart';
+import '../../features/follow_ups/presentation/create_follow_up_screen.dart';
+import '../../features/follow_ups/presentation/edit_follow_up_screen.dart';
 import '../../features/inquiries/data/models/inquiry.dart';
 import '../../features/inquiries/presentation/create_inquiry_screen.dart';
 import '../../features/inquiries/presentation/edit_inquiry_screen.dart';
 import '../../features/inquiries/presentation/inquiries_screen.dart';
 import '../../features/inquiries/presentation/inquiry_detail_screen.dart';
 import '../../features/inquiries/presentation/inquiry_matches_screen.dart';
+import '../../features/master/data/models/managed_user.dart';
+import '../../features/master/presentation/master_home_screen.dart';
+import '../../features/master/presentation/master_user_create_screen.dart';
+import '../../features/master/presentation/master_user_edit_screen.dart';
+import '../../features/master/presentation/master_users_screen.dart';
+import '../../features/notifications/presentation/notifications_screen.dart';
 import '../../features/properties/data/models/property.dart';
 import '../../features/properties/presentation/create_property_screen.dart';
 import '../../features/properties/presentation/edit_property_screen.dart';
@@ -51,6 +60,24 @@ final routerProvider = Provider<GoRouter>((ref) {
       // Pushed on top of the shell rather than a shell branch, so it gets
       // a normal back arrow instead of occupying a nav-bar/rail slot.
       GoRoute(path: RoutePaths.profile, builder: (context, state) => const ProfileScreen()),
+      GoRoute(path: RoutePaths.notifications, builder: (context, state) => const NotificationsScreen()),
+      // MASTER's dedicated experience (CLAUDE.md Phase 15B) — plain routes
+      // outside the ADMIN/EMPLOYEE shell entirely, confined to a MASTER
+      // session by `_redirect` below. There is no `GET /master/users/{id}`
+      // in the backend contract, so the edit route requires the
+      // `ManagedUser` via `extra` rather than fetching by id.
+      GoRoute(path: RoutePaths.master, builder: (context, state) => const MasterHomeScreen()),
+      GoRoute(
+        path: RoutePaths.masterUsers,
+        builder: (context, state) => const MasterUsersScreen(),
+        routes: [
+          GoRoute(path: 'create', builder: (context, state) => const MasterUserCreateScreen()),
+          GoRoute(
+            path: ':id/edit',
+            builder: (context, state) => MasterUserEditScreen(user: state.extra as ManagedUser?),
+          ),
+        ],
+      ),
       StatefulShellRoute.indexedStack(
         builder: (context, state, navigationShell) => AppShell(navigationShell: navigationShell),
         branches: [
@@ -125,7 +152,25 @@ final routerProvider = Provider<GoRouter>((ref) {
                       ),
                       GoRoute(
                         path: 'matches',
-                        builder: (context, state) => InquiryMatchesScreen(inquiryId: state.pathParameters['id']!),
+                        builder: (context, state) => InquiryMatchesScreen(
+                          inquiryId: state.pathParameters['id']!,
+                          sourceType: state.extra as InquiryType?,
+                        ),
+                      ),
+                      // No `GET /inquiries/{id}/follow-ups/{id}` exists in
+                      // the backend contract, so the edit route requires
+                      // the `FollowUp` via `extra` rather than fetching by
+                      // id (CLAUDE.md Phase 16).
+                      GoRoute(
+                        path: 'follow-ups/create',
+                        builder: (context, state) => CreateFollowUpScreen(inquiryId: state.pathParameters['id']!),
+                      ),
+                      GoRoute(
+                        path: 'follow-ups/:followUpId/edit',
+                        builder: (context, state) => EditFollowUpScreen(
+                          inquiryId: state.pathParameters['id']!,
+                          followUp: state.extra as FollowUp?,
+                        ),
                       ),
                     ],
                   ),
@@ -142,6 +187,7 @@ final routerProvider = Provider<GoRouter>((ref) {
 String? _redirect(Ref ref, GoRouterState state) {
   final authState = ref.read(authControllerProvider);
   final location = state.matchedLocation;
+  final isMasterRoute = location == RoutePaths.master || location.startsWith('${RoutePaths.master}/');
 
   if (authState.status == AuthStatus.initial) {
     return location == RoutePaths.splash ? null : RoutePaths.splash;
@@ -150,6 +196,18 @@ String? _redirect(Ref ref, GoRouterState state) {
   if (!authState.isAuthenticated) {
     final isPublicRoute = location == RoutePaths.login || location == RoutePaths.publicProperties;
     return isPublicRoute ? null : RoutePaths.login;
+  }
+
+  // MASTER gets its own dedicated experience (CLAUDE.md Phase 15B Part 2) —
+  // confined to /master/**, and never allowed into the ADMIN/EMPLOYEE
+  // shell, login, or splash. Conversely, ADMIN/EMPLOYEE must never reach
+  // /master/** even by direct navigation.
+  final isMaster = authState.user?.isMaster ?? false;
+  if (isMaster) {
+    return isMasterRoute ? null : RoutePaths.master;
+  }
+  if (isMasterRoute) {
+    return RoutePaths.dashboard;
   }
 
   // Authenticated: keep the user out of splash/login.

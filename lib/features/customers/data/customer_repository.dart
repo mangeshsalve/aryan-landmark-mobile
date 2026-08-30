@@ -47,6 +47,12 @@ class CustomerRepository {
     final data = await _apiClient.post('/customers', data: request.toJson());
     return Customer.fromJson(data as Map<String, dynamic>);
   }
+
+  /// `DELETE /customers/{id}` — ADMIN only (Phase 18A). Rejected with 409
+  /// if any inquiry still references this customer.
+  Future<void> delete(String id) async {
+    await _apiClient.delete('/customers/$id');
+  }
 }
 
 final customerRepositoryProvider = Provider<CustomerRepository>((ref) {

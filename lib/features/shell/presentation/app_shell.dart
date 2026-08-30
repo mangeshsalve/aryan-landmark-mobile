@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../../../core/routing/route_paths.dart';
 import '../../auth/application/auth_controller.dart';
 import '../../auth/data/models/app_user.dart';
+import '../../notifications/application/notifications_controller.dart';
 
 /// Reusable authenticated application shell: branding, primary navigation,
 /// a user/logout menu, and the current destination's content.
@@ -102,10 +103,23 @@ class _ShellAppBar extends ConsumerWidget implements PreferredSizeWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
+    // Unread count reflects only the currently-loaded page (no dedicated
+    // count endpoint exists) — an honest approximation, not exact for a
+    // user with more unread notifications than one page holds.
+    final unreadCount = ref.watch(notificationsControllerProvider).notifications.where((n) => !n.isRead).length;
 
     return AppBar(
       title: const Text('Aryan Landmark'),
       actions: [
+        IconButton(
+          tooltip: 'Notifications',
+          icon: Badge(
+            label: Text('$unreadCount'),
+            isLabelVisible: unreadCount > 0,
+            child: const Icon(Icons.notifications_outlined),
+          ),
+          onPressed: () => context.push(RoutePaths.notifications),
+        ),
         PopupMenuButton<_UserMenuAction>(
           tooltip: 'Account',
           icon: CircleAvatar(radius: 16, child: Text(_initials(user?.name))),

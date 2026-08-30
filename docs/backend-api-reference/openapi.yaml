@@ -26,6 +26,8 @@ tags:
   - name: Attachments
   - name: Inquiries
   - name: Inquiry Assignments
+  - name: Follow-ups
+  - name: Notifications
   - name: Public Properties
 
 paths:
@@ -88,6 +90,43 @@ paths:
           $ref: '#/components/responses/Unauthorized'
 
   /master/users:
+    get:
+      tags: [Master Management]
+      summary: List ADMIN/EMPLOYEE users (Master Admin user management)
+      description: |
+        Phase 15A. Same query semantics as GET /users (page, pageSize,
+        role, status, search — all optional) reachable under the
+        master-JWT boundary, so a MASTER account (which cannot hold an
+        application JWT) can still list users for the Master Admin UI.
+      security:
+        - masterBearer: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: role
+          in: query
+          schema:
+            type: string
+            enum: [ADMIN, EMPLOYEE]
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [ACTIVE, INACTIVE, BLOCKED]
+        - name: search
+          in: query
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Users
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserListResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
     post:
       tags: [Master Management]
       summary: Create ADMIN or EMPLOYEE
@@ -106,6 +145,53 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/UserResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /master/users/{id}:
+    patch:
+      tags: [Master Management]
+      summary: Edit an ADMIN/EMPLOYEE, incl. activate/deactivate and role change
+      description: |
+        Phase 15A. MASTER-only. Scoped to userType=APPLICATION_USER rows
+        only — a MASTER can never edit its own or another MASTER's row,
+        or any CUSTOMER row, through this endpoint. All fields optional
+        (partial update). See UpdateApplicationUserRequest for the
+        role/status take-effect-on-next-login caveat.
+      security:
+        - masterBearer: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateApplicationUserRequest'
+      responses:
+        '200':
+          description: User updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
 
   /master/customers:
     post:
@@ -238,6 +324,38 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
 
+    delete:
+      tags: [Customers]
+      summary: Delete customer
+      description: |
+        Phase 18A. ADMIN only — EMPLOYEE receives 403. Blocked with 409
+        if any inquiry references this customer
+        (inquiries.customer_id is ON DELETE RESTRICT at the database
+        level — this is not a new rule, it predates lightweight
+        inquiries). A customer with no inquiries can always be deleted.
+      security:
+        - applicationBearer: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '204':
+          description: Customer deleted
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: One or more inquiries reference this customer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
   /properties:
     get:
       tags: [Properties]
@@ -326,6 +444,30 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PropertyResponse'
+
+    delete:
+      tags: [Properties]
+      summary: Delete property
+      description: |
+        Phase 18A. ADMIN only — EMPLOYEE receives 403. Never blocked by
+        inquiries: inquiries.property_id is ON DELETE SET NULL at the
+        database level (predates this phase), so any inquiry referencing
+        this property simply loses that link and falls back to the same
+        "no property yet" state a lightweight inquiry (Phase 13B) starts
+        in — nothing breaks. Property-linked attachments are removed
+        first, individually (including their R2 objects), through the
+        same path DELETE /attachments/{attachmentId} uses.
+      security:
+        - applicationBearer: []
+      parameters:
+        - $ref: '#/components/parameters/PropertyId'
+      responses:
+        '204':
+          description: Property deleted
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
 
   /attachments/upload-url:
     post:
@@ -553,6 +695,21 @@ paths:
     patch:
       tags: [Inquiries]
       summary: Update inquiry
+      description: |
+        Phase 18A authorization: ADMIN may edit any inquiry. EMPLOYEE may
+        edit only the inquiry currently assigned to them
+        (inquiries.assigned_to_user_id = the caller's user id, checked
+        live — never from assignment history), and is rejected with 403
+        otherwise. Viewing (GET) is unaffected — this restriction applies
+        to PATCH only.
+
+        Reassigning via this endpoint (assignedToUserId different from
+        the current value) also sets handledByUserId to the same user,
+        records an inquiry_assignments history row, and — if the caller
+        is an ADMIN — creates an in-app notification for the newly
+        assigned employee, same as POST /inquiries/{inquiryId}/assign.
+        Outside of a reassignment, handledByUserId may still be set
+        independently.
       security:
         - applicationBearer: []
       parameters:
@@ -570,6 +727,38 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/InquiryDetailResponse'
+        '403':
+          description: EMPLOYEE attempted to edit an inquiry not currently assigned to them
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    delete:
+      tags: [Inquiries]
+      summary: Delete inquiry
+      description: |
+        Phase 18A. ADMIN only — EMPLOYEE receives 403. Deletes the
+        inquiry and, via ON DELETE CASCADE, its attachments, assignment
+        history, and follow-ups. Attachment R2 objects are removed
+        first, individually, through the same path DELETE
+        /attachments/{attachmentId} uses, so no object is left behind in
+        storage. A deleted inquiry's follow-ups are removed from the
+        database entirely — they can never appear in
+        GET /follow-ups/today afterward.
+      security:
+        - applicationBearer: []
+      parameters:
+        - $ref: '#/components/parameters/InquiryId'
+      responses:
+        '204':
+          description: Inquiry deleted
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
 
   /inquiries/{inquiryId}/submit:
     post:
@@ -617,8 +806,24 @@ paths:
       tags: [Inquiry Assignments]
       summary: Assign or reassign inquiry
       description: |
-        Updates inquiries.assigned_to_user_id and inserts an
-        inquiry_assignments history row in one database transaction.
+        Updates inquiries.assigned_to_user_id AND
+        inquiries.handled_by_user_id (Phase 18A — both point at the
+        newly assigned user), and inserts an inquiry_assignments history
+        row, in one database transaction.
+
+        Phase 23A authorization: ADMIN may assign/reassign any inquiry.
+        EMPLOYEE may assign/reassign only the inquiry currently assigned
+        to them (inquiries.assigned_to_user_id = the caller's user id,
+        checked live — never from assignment history), and is rejected
+        with 403 otherwise — same rule as PATCH /inquiries/{inquiryId}.
+        An unassigned inquiry (assigned_to_user_id = null) is therefore
+        also not takeable by an EMPLOYEE through this endpoint.
+
+        If the caller is an ADMIN, the newly assigned employee receives
+        an in-app notification (GET /notifications). If the caller is an
+        EMPLOYEE, no notification is created — the assignment itself
+        still succeeds identically either way; this is purely an
+        additive side effect, never a precondition.
       security:
         - applicationBearer: []
       parameters:
@@ -636,6 +841,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/InquiryDetailResponse'
+        '403':
+          description: EMPLOYEE attempted to assign/reassign an inquiry not currently assigned to them
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
 
   /inquiries/{inquiryId}/assignments:
     get:
@@ -656,21 +867,44 @@ paths:
   /inquiries/{inquiryId}/matches:
     get:
       tags: [Inquiries]
-      summary: Find matching buyer inquiries for a seller inquiry
+      summary: Find matching inquiries (bidirectional)
       description: |
-        Phase 11 buyer/property matching foundation. The path inquiry
-        must have type=SELLER and an associated property; matches are
-        BUYER inquiries scored against that property:
+        Phase 11 buyer/property matching foundation; bidirectional as of
+        Phase 19A. Which direction runs depends on the path inquiry's
+        own type:
 
-          location (50%): candidate.preferredCity equals property.city
-          (case-insensitive)
-          pincode (30%): candidate.preferredPincode equals
-          property.pincode (exact match)
-          budget (20%): property.price <= candidate.maxBudget
+        - type=SELLER → returns matching BUYER inquiries, scored against
+          the seller's property.
+        - type=BUYER → returns matching SELLER inquiries, scored against
+          the buyer's stated preferences.
+        - any other type (including a lightweight inquiry with type=null)
+          → 400.
+
+        Scoring is identical either way, just mirrored — a SELLER's data
+        lives on its property, a BUYER's lives directly on the inquiry:
+
+          location (50%): the two sides' city fields match (case-insensitive)
+          pincode  (30%): the two sides' pincode fields match exactly
+          budget   (20%): the property's price <= the buyer's max budget
 
         Only candidates scoring 70 or higher are returned, sorted by
-        matchingScore descending. Seller → buyer matching only; the
-        reverse (buyer → seller) direction is not implemented.
+        matchingScore descending. The source inquiry never appears in its
+        own results.
+
+        Status is NOT checked — a NEW, IN_PROGRESS, or COMPLETED inquiry
+        may all use matching; COMPLETED was never actually required by
+        this endpoint.
+
+        Insufficient data: a SELLER inquiry with no propertyId is a 400
+        (there is nothing to match against). A BUYER inquiry with no
+        preferredCity yet returns an empty array, not an error — the
+        field may simply not be filled in. No fabricated matches are ever
+        returned.
+
+        Limitation: property area/category/propertyType are NOT used as
+        matching criteria — there is no corresponding "desired
+        area/category/propertyType" field on a BUYER inquiry to compare
+        against, and none was added in this phase.
       security:
         - applicationBearer: []
       parameters:
@@ -704,6 +938,205 @@ paths:
       responses:
         '200':
           description: Updated inquiry
+
+  /inquiries/{inquiryId}/follow-ups:
+    get:
+      tags: [Follow-ups]
+      summary: List follow-ups for an inquiry
+      description: |
+        Phase 16A. Chronological (scheduledAt ascending) — matches the
+        Inquiry Details screen's Follow-ups section.
+      security:
+        - applicationBearer: []
+      parameters:
+        - $ref: '#/components/parameters/InquiryId'
+      responses:
+        '200':
+          description: Follow-ups for this inquiry
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FollowUpListResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    post:
+      tags: [Follow-ups]
+      summary: Create a follow-up for an inquiry
+      description: |
+        Phase 16A. Works for a lightweight inquiry (customerId=null,
+        propertyId=null, type=null) exactly the same as a fully completed
+        one — a follow-up only ever requires the inquiry to exist.
+      security:
+        - applicationBearer: []
+      parameters:
+        - $ref: '#/components/parameters/InquiryId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateFollowUpRequest'
+      responses:
+        '201':
+          description: Follow-up created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FollowUpResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /inquiries/{inquiryId}/follow-ups/{followUpId}:
+    patch:
+      tags: [Follow-ups]
+      summary: Update a follow-up, incl. completing it
+      description: |
+        Phase 16A. All fields optional. Setting status=COMPLETED is how a
+        follow-up is marked complete — there is no separate "complete"
+        endpoint, since (unlike inquiry submission) there is no extra
+        precondition to enforce.
+      security:
+        - applicationBearer: []
+      parameters:
+        - $ref: '#/components/parameters/InquiryId'
+        - $ref: '#/components/parameters/FollowUpId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateFollowUpRequest'
+      responses:
+        '200':
+          description: Follow-up updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FollowUpResponse'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+    delete:
+      tags: [Follow-ups]
+      summary: Delete a follow-up
+      description: |
+        Phase 22B. ADMIN and EMPLOYEE both allowed — same authorization as
+        create/update above (no per-assignment ownership restriction).
+        Hard delete: the follow_ups row is permanently removed. Before
+        deletion, an audit_logs entry is written recording who deleted it,
+        when, and a snapshot of the deleted follow-up's data (id,
+        inquiryId, scheduledAt, status, notes, reminderEnabled) — both
+        writes happen inside a single database transaction, so a follow-up
+        is never deleted without its audit record, and an audit record
+        never claims a deletion that didn't happen.
+
+        followUpId must belong to the inquiry named in the path — a
+        followUpId that exists but under a different inquiryId returns
+        404, identical to a followUpId that doesn't exist at all.
+      security:
+        - applicationBearer: []
+      parameters:
+        - $ref: '#/components/parameters/InquiryId'
+        - $ref: '#/components/parameters/FollowUpId'
+      responses:
+        '204':
+          description: Follow-up deleted
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /follow-ups/today:
+    get:
+      tags: [Follow-ups]
+      summary: Today's follow-ups (dashboard)
+      description: |
+        Phase 16A Part 6. "Today" is computed in the business's IST
+        (Asia/Kolkata, UTC+5:30) timezone as a real UTC instant range, not
+        a string comparison — see the backend's today-range.util.ts for
+        the flagged assumption (no documented business timezone exists
+        elsewhere in this project). Not paginated — "today" is a small,
+        naturally bounded set. Each entry embeds a minimal Inquiry
+        summary (id, inquiryNumber, status) and a minimal customer
+        summary (id, name) which is null for a lightweight inquiry that
+        has no customer yet.
+      security:
+        - applicationBearer: []
+      parameters:
+        - name: status
+          in: query
+          schema:
+            $ref: '#/components/schemas/FollowUpStatus'
+      responses:
+        '200':
+          description: Follow-ups scheduled for today
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TodayFollowUpListResponse'
+
+  /notifications:
+    get:
+      tags: [Notifications]
+      summary: List the caller's own notifications
+      description: |
+        Always scoped to the authenticated caller — there is no way to
+        list another user's notifications. No POST: notifications are
+        always created as a side effect of a real business action (e.g.
+        an ADMIN assigning an inquiry), never directly by a client.
+      security:
+        - applicationBearer: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: isRead
+          in: query
+          description: Filter to only read (true) or only unread (false) notifications.
+          schema:
+            type: boolean
+      responses:
+        '200':
+          description: Notifications
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationListResponse'
+
+  /notifications/{id}:
+    patch:
+      tags: [Notifications]
+      summary: Update a notification (mark read/unread)
+      description: |
+        Scoped to the caller's own notifications — a notification id
+        belonging to another user returns 404, never leaking whether it
+        exists.
+      security:
+        - applicationBearer: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateNotificationRequest'
+      responses:
+        '200':
+          description: Notification updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotificationResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
 
   /public/properties:
     get:
@@ -787,6 +1220,14 @@ components:
         type: string
         format: uuid
 
+    FollowUpId:
+      name: followUpId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+
   responses:
     ValidationError:
       description: Validation error
@@ -856,6 +1297,23 @@ components:
         - SOLD
         - ON_HOLD
         - INACTIVE
+
+    PropertyAreaUnit:
+      type: string
+      description: |
+        Controlled list — was free-text before, with inconsistent
+        real-world values ('SQ.FT'/'sq.ft'/'SQ FT'), now normalized.
+        SQ_FT/SQ_YD/SQ_M for residential/commercial-scale listings;
+        ACRE/GUNTHA/HECTARE for agricultural land. SQ_YD/SQ_M added later
+        as a purely additive change (Postgres ALTER TYPE ... ADD VALUE),
+        matching Flutter's six-value area-unit picker.
+      enum:
+        - SQ_FT
+        - SQ_YD
+        - SQ_M
+        - ACRE
+        - GUNTHA
+        - HECTARE
 
     InquiryStatus:
       type: string
@@ -970,6 +1428,48 @@ components:
         role:
           type: string
           enum: [ADMIN, EMPLOYEE]
+
+    UpdateApplicationUserRequest:
+      type: object
+      description: |
+        Phase 15A — MASTER-only partial update of an ADMIN/EMPLOYEE.
+        Everything optional. Excludes userId (stable business identifier)
+        and password (password change is not part of this endpoint — no
+        password-reset flow exists yet). role stays restricted to
+        ADMIN/EMPLOYEE — MASTER can never be assigned here either.
+
+        A role or status change takes effect for future logins only: an
+        already-issued JWT keeps its original role/status claims until it
+        expires (up to 1 hour) or the user logs in again — there is no
+        token revocation mechanism in this project.
+      properties:
+        name:
+          type: string
+        email:
+          type: string
+          format: email
+        mobile:
+          type: string
+        alternateMobile:
+          type: string
+        address:
+          type: string
+        city:
+          type: string
+        state:
+          type: string
+        pincode:
+          type: string
+        role:
+          type: string
+          enum: [ADMIN, EMPLOYEE]
+        status:
+          type: string
+          enum: [ACTIVE, INACTIVE, BLOCKED]
+          description: |
+            ACTIVE users can log in; INACTIVE/BLOCKED are rejected at
+            POST /auth/login (existing behavior, unchanged by this
+            phase) but a currently-held JWT is not revoked immediately.
 
     CreateCustomerRequest:
       type: object
@@ -1132,6 +1632,13 @@ components:
     CreatePropertyRequest:
       type: object
       required: [propertyType, category]
+      description: |
+        priceUnit is not part of this request (this phase) — this
+        application is India-only, price is always INR, applied
+        server-side; it is not client-settable. mapUrl accepts any valid
+        URL (e.g. a Google Maps shareable location link produced by
+        Flutter's own map picker) — no Google Maps API integration or key
+        exists or is required on the backend for this.
       properties:
         propertyCode:
           type: string
@@ -1143,12 +1650,10 @@ components:
           type: number
           minimum: 0
         areaUnit:
-          type: string
+          $ref: '#/components/schemas/PropertyAreaUnit'
         price:
           type: number
           minimum: 0
-        priceUnit:
-          type: string
         gatNoDetails:
           type: string
         description:
@@ -1174,6 +1679,10 @@ components:
         mapUrl:
           type: string
           format: uri
+          description: |
+            A shareable location URL (e.g. from Google Maps) selected via
+            Flutter's own map picker. Validated as a well-formed URL only
+            — not verified against any Maps API.
 
     UpdatePropertyRequest:
       allOf:
@@ -1206,7 +1715,8 @@ components:
           type: number
           nullable: true
         areaUnit:
-          type: string
+          allOf:
+            - $ref: '#/components/schemas/PropertyAreaUnit'
           nullable: true
         price:
           type: number
@@ -1214,6 +1724,13 @@ components:
         priceUnit:
           type: string
           nullable: true
+          description: |
+            Always "INR" in practice (this application is India-only) —
+            not client-settable via CreatePropertyRequest/
+            UpdatePropertyRequest (this phase). Kept in the response for
+            backward compatibility with existing clients reading it; the
+            database column and value are both retained, only the
+            request contract changed.
         gatNoDetails:
           type: string
           nullable: true
@@ -1559,7 +2076,7 @@ components:
 
     Inquiry:
       type: object
-      required: [id, inquiryNumber, customerId, priority, status, isPublic]
+      required: [id, inquiryNumber, customerId, customerName, priority, status, isPublic]
       properties:
         id:
           type: string
@@ -1573,6 +2090,15 @@ components:
           description: |
             NULL for a lightweight inquiry (Phase 13B) until an EMPLOYEE
             sets it via PATCH /inquiries/{inquiryId}.
+        customerName:
+          type: string
+          nullable: true
+          description: |
+            This phase — the linked customer's display name, straight
+            from GET /inquiries (no extra GET /customers/{id} request
+            needed). Null exactly when customerId is null. Fetched via
+            the same single relation-include as handledBy/assignedTo, so
+            listing a page of inquiries costs one query, not one per row.
         propertyId:
           type: string
           format: uuid
@@ -1679,7 +2205,14 @@ components:
 
     Assignment:
       type: object
-      required: [id, inquiryId, assignedToUserId, assignedAt]
+      description: |
+        Phase 18A: assignedFrom/assignedTo added alongside the existing
+        *UserId fields (kept for backward compatibility) — minimal
+        {id, name} display identity, same UserSummary shape used
+        elsewhere (e.g. Inquiry.handledBy/assignedTo). assignedFrom is
+        null for the first-ever assignment of an inquiry (nothing to
+        reassign from).
+      required: [id, inquiryId, assignedToUserId, assignedTo, assignedAt]
       properties:
         id:
           type: string
@@ -1691,9 +2224,15 @@ components:
           type: string
           format: uuid
           nullable: true
+        assignedFrom:
+          allOf:
+            - $ref: '#/components/schemas/UserSummary'
+          nullable: true
         assignedToUserId:
           type: string
           format: uuid
+        assignedTo:
+          $ref: '#/components/schemas/UserSummary'
         assignedAt:
           type: string
           format: date-time
@@ -1718,14 +2257,24 @@ components:
     InquiryMatch:
       type: object
       description: |
-        A BUYER inquiry that scored at least 70 against the SELLER
-        inquiry's associated property (Phase 11). Weights: location 50%,
-        pincode 30%, budget 20%.
-      required: [inquiryId, customerId, customerName, matchingScore]
+        An opposite-type inquiry that scored at least 70 against the
+        source inquiry (Phase 11; bidirectional as of Phase 19A). For a
+        SELLER source, entries are matching BUYER inquiries; for a BUYER
+        source, entries are matching SELLER inquiries. Weights: location
+        50%, pincode 30%, budget 20%.
+
+        inquiryType/propertyId are additive (Phase 19A) — every other
+        field keeps its exact prior meaning, so this is backward
+        compatible with clients that only read the original fields.
+      required: [inquiryId, inquiryType, customerId, customerName, matchingScore]
       properties:
         inquiryId:
           type: string
           format: uuid
+          description: The matched inquiry's id — use this to navigate to it.
+        inquiryType:
+          $ref: '#/components/schemas/InquiryType'
+          description: Which side this match is (BUYER or SELLER).
         customerId:
           type: string
           format: uuid
@@ -1734,15 +2283,26 @@ components:
         customerMobile:
           type: string
           nullable: true
+        propertyId:
+          type: string
+          format: uuid
+          nullable: true
+          description: |
+            The matched inquiry's property, if any. Populated for
+            inquiryType=SELLER matches (fetch GET /properties/{propertyId}
+            for full detail); null for inquiryType=BUYER matches.
         preferredCity:
           type: string
           nullable: true
+          description: Null for inquiryType=SELLER matches (a buyer-preference field).
         preferredPincode:
           type: string
           nullable: true
+          description: Null for inquiryType=SELLER matches (a buyer-preference field).
         maxBudget:
           type: number
           nullable: true
+          description: Null for inquiryType=SELLER matches (a buyer-preference field).
         matchingScore:
           type: integer
           minimum: 70
@@ -1760,6 +2320,223 @@ components:
           items:
             $ref: '#/components/schemas/InquiryMatch'
           description: Sorted by matchingScore descending. Only scores >= 70 are included.
+
+    FollowUpStatus:
+      type: string
+      enum: [PENDING, COMPLETED]
+      description: |
+        Phase 16A — matches the old web UI exactly. Deliberately just
+        these two; no CANCELLED/MISSED/RESCHEDULED/OVERDUE.
+
+    CreateFollowUpRequest:
+      type: object
+      required: [scheduledAt]
+      description: |
+        No inquiryId — taken from the URL path. scheduledAt is a single
+        ISO-8601 date-time (the old UI's separate Date/Time fields are
+        combined client-side before sending).
+      properties:
+        scheduledAt:
+          type: string
+          format: date-time
+        status:
+          allOf:
+            - $ref: '#/components/schemas/FollowUpStatus'
+          default: PENDING
+        notes:
+          type: string
+        reminderEnabled:
+          type: boolean
+          default: false
+
+    UpdateFollowUpRequest:
+      type: object
+      description: |
+        Everything from CreateFollowUpRequest, all optional. Setting
+        status=COMPLETED is how a follow-up is completed — no separate
+        endpoint.
+      properties:
+        scheduledAt:
+          type: string
+          format: date-time
+        status:
+          $ref: '#/components/schemas/FollowUpStatus'
+        notes:
+          type: string
+        reminderEnabled:
+          type: boolean
+
+    FollowUp:
+      type: object
+      required:
+        - id
+        - inquiryId
+        - scheduledAt
+        - status
+        - reminderEnabled
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        inquiryId:
+          type: string
+          format: uuid
+        scheduledAt:
+          type: string
+          format: date-time
+        status:
+          $ref: '#/components/schemas/FollowUpStatus'
+        notes:
+          type: string
+          nullable: true
+        reminderEnabled:
+          type: boolean
+          description: |
+            Persisted as business data only (Phase 16A) — no push/email/
+            SMS/local notification is sent when this is true. Flutter
+            reads it to show a reminder indicator.
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    FollowUpResponse:
+      type: object
+      required: [success, data]
+      properties:
+        success:
+          type: boolean
+        data:
+          $ref: '#/components/schemas/FollowUp'
+
+    FollowUpListResponse:
+      type: object
+      required: [success, data]
+      properties:
+        success:
+          type: boolean
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/FollowUp'
+
+    TodayFollowUp:
+      type: object
+      description: |
+        FollowUp plus a minimal embedded inquiry summary — deliberately
+        not the full Inquiry/User schemas (Phase 16A Part 8). customer is
+        null for a lightweight inquiry that has no customer yet.
+      allOf:
+        - $ref: '#/components/schemas/FollowUp'
+        - type: object
+          required: [inquiry]
+          properties:
+            inquiry:
+              type: object
+              required: [id, inquiryNumber, status, customer]
+              properties:
+                id:
+                  type: string
+                  format: uuid
+                inquiryNumber:
+                  type: string
+                status:
+                  $ref: '#/components/schemas/InquiryStatus'
+                customer:
+                  type: object
+                  nullable: true
+                  required: [id, name]
+                  properties:
+                    id:
+                      type: string
+                      format: uuid
+                    name:
+                      type: string
+
+    TodayFollowUpListResponse:
+      type: object
+      required: [success, data]
+      properties:
+        success:
+          type: boolean
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/TodayFollowUp'
+
+    Notification:
+      type: object
+      description: |
+        In-app notification (this phase). Currently produced only when an
+        ADMIN assigns/reassigns an inquiry to an employee (type=
+        INQUIRY_ASSIGNED) — employee-initiated assignment does not
+        produce one, by design (see POST /inquiries/{inquiryId}/assign).
+        Generic on purpose (same entityType/entityId/free-text-type shape
+        as internal audit events) so a future notification type doesn't
+        need a contract change.
+      required: [id, type, title, message, isRead, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        type:
+          type: string
+          example: INQUIRY_ASSIGNED
+        title:
+          type: string
+        message:
+          type: string
+        entityType:
+          type: string
+          nullable: true
+          example: INQUIRY
+        entityId:
+          type: string
+          format: uuid
+          nullable: true
+          description: With entityType=INQUIRY, the inquiry to navigate to.
+        isRead:
+          type: boolean
+        readAt:
+          type: string
+          format: date-time
+          nullable: true
+        createdAt:
+          type: string
+          format: date-time
+
+    NotificationListResponse:
+      type: object
+      required: [success, data, pagination]
+      properties:
+        success:
+          type: boolean
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Notification'
+        pagination:
+          $ref: '#/components/schemas/Pagination'
+
+    NotificationResponse:
+      type: object
+      required: [success, data]
+      properties:
+        success:
+          type: boolean
+        data:
+          $ref: '#/components/schemas/Notification'
+
+    UpdateNotificationRequest:
+      type: object
+      description: The only supported change is marking a notification read/unread.
+      properties:
+        isRead:
+          type: boolean
 
     PublicPhoto:
       type: object

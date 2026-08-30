@@ -57,6 +57,14 @@ class PropertyRepository {
     final data = await _apiClient.patch('/properties/$id', data: request.toJson());
     return Property.fromJson(data as Map<String, dynamic>);
   }
+
+  /// `DELETE /properties/{propertyId}` — ADMIN only (Phase 18A). Never
+  /// blocked by linked inquiries — they simply lose the property link
+  /// server-side (ON DELETE SET NULL); Flutter does not touch inquiry
+  /// data itself.
+  Future<void> delete(String id) async {
+    await _apiClient.delete('/properties/$id');
+  }
 }
 
 final propertyRepositoryProvider = Provider<PropertyRepository>((ref) {

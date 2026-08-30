@@ -31,6 +31,10 @@ class _EmployeeCreateInquiryScreenState extends ConsumerState<EmployeeCreateInqu
   final _formKey = GlobalKey<FormState>();
   final _externalReference = TextEditingController();
   final _remarks = TextEditingController();
+  final _city = TextEditingController();
+  final _state = TextEditingController();
+  final _pincode = TextEditingController();
+  final _locality = TextEditingController();
   Customer? _customer;
   Property? _property;
   InquiryType? _type;
@@ -41,6 +45,10 @@ class _EmployeeCreateInquiryScreenState extends ConsumerState<EmployeeCreateInqu
   void dispose() {
     _externalReference.dispose();
     _remarks.dispose();
+    _city.dispose();
+    _state.dispose();
+    _pincode.dispose();
+    _locality.dispose();
     super.dispose();
   }
 
@@ -61,6 +69,7 @@ class _EmployeeCreateInquiryScreenState extends ConsumerState<EmployeeCreateInqu
     final isFormValid = _formKey.currentState!.validate();
     if (!isFormValid || _customer == null || _property == null) return;
 
+    final isBuyer = _type == InquiryType.buyer;
     final request = CreateInquiryRequest(
       customerId: _customer!.id,
       propertyId: _property!.id,
@@ -68,6 +77,14 @@ class _EmployeeCreateInquiryScreenState extends ConsumerState<EmployeeCreateInqu
       priority: _priority,
       externalReference: _externalReference.text.trim().isEmpty ? null : _externalReference.text.trim(),
       remarks: _remarks.text.trim().isEmpty ? null : _remarks.text.trim(),
+      // Location is only meaningful to send for a BUYER — for a SELLER
+      // (always has a property here, see the form's own doc comment) the
+      // backend derives it from the linked property and would ignore
+      // this anyway.
+      city: isBuyer && _city.text.trim().isNotEmpty ? _city.text.trim() : null,
+      state: isBuyer && _state.text.trim().isNotEmpty ? _state.text.trim() : null,
+      pincode: isBuyer && _pincode.text.trim().isNotEmpty ? _pincode.text.trim() : null,
+      locality: isBuyer && _locality.text.trim().isNotEmpty ? _locality.text.trim() : null,
     );
 
     final success = await ref.read(inquiryCreateControllerProvider.notifier).submit(request);
@@ -125,6 +142,25 @@ class _EmployeeCreateInquiryScreenState extends ConsumerState<EmployeeCreateInqu
                     ],
                     onChanged: isSubmitting ? null : (value) => setState(() => _type = value),
                   ),
+                  // BUYER-only location preference — a SELLER's location
+                  // is always derived from the linked property, so there's
+                  // nothing useful to type here in that case.
+                  if (_type == InquiryType.buyer) ...[
+                    const SizedBox(height: 16),
+                    AppTextField(label: 'City', controller: _city, enabled: !isSubmitting, textInputAction: TextInputAction.next),
+                    const SizedBox(height: 16),
+                    AppTextField(label: 'State', controller: _state, enabled: !isSubmitting, textInputAction: TextInputAction.next),
+                    const SizedBox(height: 16),
+                    AppTextField(
+                      label: 'Pincode',
+                      controller: _pincode,
+                      enabled: !isSubmitting,
+                      keyboardType: TextInputType.number,
+                      textInputAction: TextInputAction.next,
+                    ),
+                    const SizedBox(height: 16),
+                    AppTextField(label: 'Locality / Area', controller: _locality, enabled: !isSubmitting, textInputAction: TextInputAction.next),
+                  ],
                   const SizedBox(height: 16),
                   DropdownButtonFormField<InquiryPriority?>(
                     initialValue: _priority,
